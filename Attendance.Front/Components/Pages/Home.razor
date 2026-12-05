@@ -1,0 +1,68 @@
+@page "/"
+@inject AttendanceApi Api
+<PageTitle>Посещаемость · СПбГУТ</PageTitle>
+<header class="page-header"><div><p class="eyebrow">Учебный журнал</p><h1>Посещаемость</h1></div><a class="button" href="/data/classsessions">К занятиям ↗</a></header>
+@if(!string.IsNullOrEmpty(error)){<div class="notice error" role="alert">@error</div>}
+@if(!string.IsNullOrEmpty(message)){<div class="notice" role="status">@message</div>}
+@if(loading){<p>Загружаем журнал…</p>}
+else
+{
+<section class="lesson-picker"><label>Занятие<select aria-label="Занятие" value="@selected" @onchange="SelectLesson"><option value="0">Выберите занятие</option>@foreach(var item in lists.GetValueOrDefault("classsessions")??[]){<option value="@Catalog.Id(item)">@Catalog.Label("classsessions",item,lists)</option>}</select></label>
+@if((lists.GetValueOrDefault("classsessions")??[]).Count==0){<p class="muted">Сначала <a href="/data/classsessions">добавьте занятие</a>, чтобы отметить студентов.</p>}
+</section>
+@if(selected>0)
+{
+<section class="table-panel"><div class="section-heading"><div><h2>Список группы</h2><p class="muted">@students.Count студентов · @marked.Count сохранённых отметок</p></div><button @onclick="MarkAll">Все присутствуют</button></div>
+<div class="table-scroll"><table class="attendance-table"><thead><tr><th>Студент</th><th>Посещение</th><th>Комментарий</th></tr></thead><tbody>
+@foreach(var student in students)
+{
+var id=Catalog.Id(student);
+<tr><td><strong>@Catalog.Label("students",student,lists)</strong><small>@(Catalog.Id(student,"status")==2?"· Неактивен":"")</small></td><td><select aria-label="@($"Посещение: {Catalog.Label("students",student,lists)}")" @bind="statuses[id]"><option value="-1">Не отмечено</option><option value="0">Присутствует</option><option value="1">Отсутствует</option><option value="2">Опоздал</option><option value="3">Уважительная причина</option></select></td><td><input aria-label="@($"Комментарий: {Catalog.Label("students",student,lists)}")" @bind="comments[id]" placeholder="При необходимости" /></td></tr>
+}
+</tbody></table></div>
+@if(students.Count==0){<div class="empty">В группе пока нет активных студентов.</div>}
+<div class="save-bar"><span class="muted">Изменения сохраняются по кнопке</span><button class="primary" disabled="@(busy||students.Count==0)" @onclick="Save">@(busy?"Сохраняем…":"Сохранить посещаемость")</button></div>
+</section>
+}
+else {<div class="journal-empty"><span class="orange-rule"></span><h2>Выберите занятие</h2><p>В списке выше доступны занятия из расписания.</p></div>}
+}
+@code{
+Dictionary<string,List<JsonObject>> lists=new();
+List<JsonObject> students=[];
+Dictionary<int,JsonObject> marked=new();
+Dictionary<int,int> statuses=new();Dictionary<int,string> comments=new();
+int selected;bool loading=true,busy;string error="",message="";
+protected override async Task OnInitializedAsync()
+{
+try{foreach(var key in new[]{"teachers","groups","disciplines","coursegroupassignments","classsessions","students","attendancerecords"})lists[key]=await Api.List(key);}
+catch{error="Не удалось загрузить журнал. Проверьте, что API запущен.";}
+finally{loading=false;}
+}
+Task SelectLesson(ChangeEventArgs args){selected=int.Parse(args.Value?.ToString()??"0");message="";Prepare();return Task.CompletedTask;}
+void Prepare()
+{
+students=[];marked=[];statuses=[];comments=[];
+var lesson=lists.GetValueOrDefault("classsessions")?.FirstOrDefault(x=>Catalog.Id(x)==selected);if(lesson==null)return;
+var assignment=lists["coursegroupassignments"].First(x=>Catalog.Id(x)==Catalog.Id(lesson,"courseGroupAssignmentId"));
+marked=lists["attendancerecords"].Where(x=>Catalog.Id(x,"classSessionId")==selected).ToDictionary(x=>Catalog.Id(x,"studentId"));
+students=lists["students"].Where(x=>Catalog.Id(x,"groupId")==Catalog.Id(assignment,"groupId")&&(Catalog.Id(x,"status")==0||marked.ContainsKey(Catalog.Id(x)))).OrderBy(x=>Catalog.Text(x,"lastName")).ToList();
+foreach(var s in students){var id=Catalog.Id(s);statuses[id]=marked.TryGetValue(id,out var m)?Catalog.Id(m,"status"):-1;comments[id]=marked.TryGetValue(id,out var n)?Catalog.Text(n,"comment"):"";}
+}
+void MarkAll(){foreach(var id in statuses.Keys.ToList())statuses[id]=0;}
+async Task Save()
+{
+busy=true;error="";message="";
+try
+{
+foreach(var s in students)
+{
+var id=Catalog.Id(s);
+if(statuses[id]<0){if(marked.TryGetValue(id,out var old))await Api.Delete("attendancerecords",Catalog.Id(old));continue;}
+await Api.Save("attendancerecords",new JsonObject{["classSessionId"]=selected,["studentId"]=id,["status"]=statuses[id],["comment"]=comments[id]},marked.TryGetValue(id,out var m)?Catalog.Id(m):null);
+}
+lists["attendancerecords"]=await Api.List("attendancerecords");Prepare();message="Посещаемость сохранена.";
+}
+catch(Exception ex){error="Не все отметки сохранены. "+ex.Message;lists["attendancerecords"]=await Api.List("attendancerecords");marked=lists["attendancerecords"].Where(x=>Catalog.Id(x,"classSessionId")==selected).ToDictionary(x=>Catalog.Id(x,"studentId"));}
+finally{busy=false;}
+}
+}

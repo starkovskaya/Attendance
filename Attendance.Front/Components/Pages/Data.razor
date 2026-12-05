@@ -1,0 +1,137 @@
+@page "/data/{Resource}"
+@inject AttendanceApi Api
+<PageTitle>@section.Title · СПбГУТ</PageTitle>
+<header class="page-header"><div><p class="eyebrow">Учебный журнал</p><h1>@section.Title</h1></div><button class="primary" @onclick="New">Добавить @section.Singular <span>+</span></button></header>
+@if (Resource != "students")
+{
+<nav class="tabs" aria-label="Разделы данных">
+@foreach(var pair in Catalog.Sections.Where(x=>x.Key!="students")) { <NavLink href="@($"/data/{pair.Key}")">@pair.Value.Title</NavLink> }
+</nav>
+}
+@if (!string.IsNullOrEmpty(error)) { <div class="notice error" role="alert">@error</div> }
+@if (!string.IsNullOrEmpty(message)) { <div class="notice" role="status">@message</div> }
+@if (loading) { <p>Загружаем данные…</p> }
+else
+{
+@if (editing)
+{
+<section class="editor"><div class="section-heading"><h2>@(editId == null ? "Новая запись" : "Редактирование")</h2><button class="text-button" @onclick="()=>editing=false">Закрыть ×</button></div>
+<form @onsubmit="Save" @onsubmit:preventDefault>
+<div class="form-grid">
+@foreach(var f in section.Fields)
+{
+<label>@f.Label
+@if(f.Type is "select" or "enum" or "bool")
+{
+<select value="@values.GetValueOrDefault(f.Key)" @onchange="e=>values[f.Key]=e.Value?.ToString()??string.Empty" required>
+@if(f.Type=="select") { <option value="">Выберите</option> @foreach(var row in lists.GetValueOrDefault(f.Source!)??[]) { <option value="@Catalog.Id(row)">@Catalog.Label(f.Source!,row,lists)</option> } }
+else if(f.Type=="bool") { <option value="false">Нет</option><option value="true">Да</option> }
+else { @for(int i=0;i<f.Options!.Length;i++) { <option value="@i">@f.Options[i]</option> } }
+</select>
+}
+else { <input type="@f.Type" value="@values.GetValueOrDefault(f.Key)" @onchange="e=>values[f.Key]=e.Value?.ToString()??string.Empty" required="@(!f.Optional)" /> }
+</label>
+}
+</div><div class="form-actions"><button class="primary" disabled="@busy">@(busy?"Сохраняем…":"Сохранить")</button><button type="button" @onclick="()=>editing=false">Отмена</button></div>
+</form></section>
+}
+@if (deleteId != null)
+{ <div class="notice confirm"><span>@(Resource=="students"?"Сделать студента неактивным? История посещений сохранится.":"Удалить запись? Это действие нельзя отменить.")</span><button disabled="@busy" @onclick="Delete">Подтвердить</button><button @onclick="()=>deleteId=null">Отмена</button></div> }
+<section class="table-panel"><div class="section-heading"><h2>Все записи</h2><span class="muted">@(Resource=="classsessions"?$"{FilteredRows.Count()} из {rows.Count}":rows.Count.ToString())</span></div>
+@if(rows.Count==0) { <div class="empty">Записей пока нет. Добавьте первую.</div> }
+else { <div class="table-scroll"><table><thead><tr>@foreach(var f in DisplayFields) { <th>@f.Label</th> }<th class="actions-heading">Действия</th></tr>
+@if(Resource=="classsessions")
+{
+<tr class="column-filters">
+@foreach(var f in DisplayFields)
+{
+<th><select aria-label="@($"Фильтр: {f.Label}")" value="@filters.GetValueOrDefault(f.Key, string.Empty)" @onchange="e=>filters[f.Key]=e.Value?.ToString()??string.Empty"><option value="">Все</option>@foreach(var option in rows.Select(x=>Display(x,f)).Distinct().OrderBy(x=>x)){<option value="@option">@option</option>}</select></th>
+}
+<th><button class="text-button" @onclick="()=>filters.Clear()">Сбросить</button></th>
+</tr>
+}
+</thead><tbody>
+@foreach(var row in FilteredRows) { <tr>@foreach(var f in DisplayFields) { <td>@Display(row,f)</td> }<td><div class="row-actions"><button @onclick="()=>Edit(row)">Изменить</button><button class="text-button" @onclick="()=>deleteId=Catalog.Id(row)">@(Resource=="students"?"Деактивировать":"Удалить")</button></div></td></tr> }
+</tbody></table></div>
+@if(!FilteredRows.Any()){<div class="empty">Нет занятий по выбранным фильтрам.</div>}
+}
+</section>
+}
+@code {
+[Parameter] public string Resource {get;set;}="groups";
+Section section=Catalog.Sections["groups"];
+List<JsonObject> rows=[];
+Dictionary<string,List<JsonObject>> lists=new();
+Dictionary<string,string> values=new();
+Dictionary<string,string> filters=new();
+IEnumerable<JsonObject> FilteredRows => Resource=="classsessions" ? rows.Where(row=>DisplayFields.All(f=>!filters.TryGetValue(f.Key,out var value)||string.IsNullOrEmpty(value)||Display(row,f)==value)) : rows;
+string error="",message="";
+bool loading=true,editing,busy;
+int? editId,deleteId;
+IEnumerable<Field> DisplayFields => section.Fields.Where(f=>(f.Key!="middleName" || Resource=="teachers") && f.Key is not "dateOfExpulsion" and not "actualDateTime" and not "educationLevel" and not "durationMinutes");
+protected override async Task OnParametersSetAsync()
+{
+section=Catalog.Sections.GetValueOrDefault(Resource)??Catalog.Sections["groups"];
+if(!Catalog.Sections.ContainsKey(Resource)) Resource="groups";
+editing=false;deleteId=null;message="";filters.Clear();await Load();
+}
+async Task Load()
+{
+loading=true;error="";
+try { foreach(var key in Catalog.Sections.Keys) lists[key]=await Api.List(key); rows=lists[Resource]; }
+catch(Exception) { error="Не удалось загрузить данные. Проверьте, что API запущен."; }
+finally { loading=false; }
+}
+void New()
+{
+editId=null;values=section.Fields.ToDictionary(f=>f.Key,f=>f.Type switch {"enum"=>"0","bool"=>"false","date"=>f.Optional?"":DateTime.Today.ToString("yyyy-MM-dd"),"datetime-local"=>f.Optional?"":DateTime.Now.ToString("yyyy-MM-ddTHH:mm"),"number"=>f.Key=="durationMinutes"?"90":f.Key=="startYear"?DateTime.Today.Year.ToString():"1",_=>""});editing=true;error="";
+}
+void Edit(JsonObject row)
+{
+editId=Catalog.Id(row); values=section.Fields.ToDictionary(f=>f.Key,f=>FormatInput(row,f));editing=true;error="";
+}
+string FormatInput(JsonObject row,Field f)
+{
+var text=Catalog.Text(row,f.Key);
+if(f.Type=="bool") return text.ToLowerInvariant();
+if(f.Type is "date" or "datetime-local" && DateTime.TryParse(text,out var date)) return date.ToString(f.Type=="date"?"yyyy-MM-dd":"yyyy-MM-ddTHH:mm");
+return text;
+}
+string Display(JsonObject row,Field f)
+{
+var text=Catalog.Text(row,f.Key);
+if(f.Type=="select") return lists.GetValueOrDefault(f.Source!)?.FirstOrDefault(x=>Catalog.Id(x)==Catalog.Id(row,f.Key)) is {} item?Catalog.Label(f.Source!,item,lists):"—";
+if(f.Type=="enum") return int.TryParse(text,out var n)&&n>=0&&n<f.Options!.Length?f.Options[n]:"—";
+if(f.Type=="bool") return text.Equals("true",StringComparison.OrdinalIgnoreCase)?"Да":"Нет";
+if(f.Type is "date" or "datetime-local" && DateTime.TryParse(text,out var date)) return date.ToString(f.Type=="date"?"dd.MM.yyyy":"dd.MM.yyyy HH:mm");
+return string.IsNullOrEmpty(text)?"—":text;
+}
+async Task Save()
+{
+busy=true;error="";
+try
+{
+var data=new JsonObject();
+foreach(var f in section.Fields)
+{
+var value=values.GetValueOrDefault(f.Key,"");
+if(f.Optional&&string.IsNullOrWhiteSpace(value)) data[f.Key]=f.Type=="text"?System.Text.Json.Nodes.JsonValue.Create(""):null;
+else if(f.Type is "number" or "select" or "enum") data[f.Key]=int.Parse(value);
+else if(f.Type=="bool") data[f.Key]=bool.Parse(value);
+else if(f.Type is "date" or "datetime-local") data[f.Key]=DateTime.Parse(value).ToString("s");
+else data[f.Key]=value;
+}
+if(Resource=="students") data["recordBookNumber"]=editId is int sid ? rows.First(x=>Catalog.Id(x)==sid)["recordBookNumber"]?.ToString()??"" : "";
+await Api.Save(Resource,data,editId);editing=false;await Load();message="Запись сохранена.";
+}
+catch(Exception ex) {error=ex is HttpRequestException?"Нет соединения с API.":ex.Message;}
+finally {busy=false;}
+}
+async Task Delete()
+{
+busy=true;
+try {await Api.Delete(Resource,deleteId!.Value);deleteId=null;await Load();message=Resource=="students"?"Студент деактивирован. История сохранена.":"Запись удалена.";}
+catch(Exception ex){error=ex.Message;}
+finally{busy=false;}
+}
+}

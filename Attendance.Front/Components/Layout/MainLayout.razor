@@ -1,0 +1,15 @@
+@inherits LayoutComponentBase
+<div class="shell">
+    <aside class="sidebar">
+        <a class="brand" href="/">СПбГУТ<span>Учёт посещаемости</span></a>
+        <nav aria-label="Основная навигация">
+            <NavLink href="/" Match="NavLinkMatch.All">Посещаемость</NavLink>
+            <NavLink href="/data/classsessions">Занятия</NavLink>
+            <NavLink href="/data/students">Студенты</NavLink>
+            <NavLink href="/data/groups">Справочники</NavLink>
+        </nav>
+        <div class="sidebar-note">Журнал занятий<br />ИСТ-332</div>
+    </aside>
+    <main>@Body</main>
+</div>
+<div id="blazor-error-ui">Соединение прервано. <a href="">Обновить страницу</a></div>
